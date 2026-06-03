@@ -1,0 +1,112 @@
+name: order-events
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: order-events-kafka
+    ports:
+      - "9092:9092"    # HOST listener — alati sa tvoje mašine (kcat, lokalni servisi)
+      - "29092:29092"  # INTERNI listener — drugi kontejneri u compose mreži
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --list >/dev/null 2>&1" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  kafka-init:
+    # One-shot job: kreira topice deterministički (broj particija vidljiv u repo-u),
+    # umesto da se oslanjamo na auto-creation. Idempotentan (--if-not-exists).
+    image: apache/kafka:3.8.0
+    container_name: order-events-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: [ "/bin/sh", "-c" ]
+    command:
+      - |
+        set -e
+        echo "Creating topics..."
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic orders.created     --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic orders.processed   --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic orders.created.dlq --partitions 1 --replication-factor 1
+        echo "Done. Topics:"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+    restart: "no"
+
+  order-api:
+    build:
+      context: .
+      dockerfile: order-api/Dockerfile
+    container_name: order-events-order-api
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      ORDERS_TOPIC: orders.created
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+    ports:
+      - "18000:8000"
+    restart: unless-stopped
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: inventory-service/Dockerfile
+    container_name: order-events-inventory-service
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      ORDERS_TOPIC: orders.created
+      CONSUMER_GROUP: inventory-service
+      INITIAL_STOCK: "item-1:10,item-2:5,item-3:100"
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+    ports:
+      - "18001:8001"
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: order-events-postgres
+    environment:
+      POSTGRES_USER: order_api
+      POSTGRES_PASSWORD: order_api
+      POSTGRES_DB: orders
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # init.sql se izvršava automatski pri prvom startu (prazna baza)
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "15432:5432"   # host 15432 (izbegava ticketing_db na 5432)
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U order_api -d orders" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>order-events · ops monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070a10;
+    --bg-2: #0a0e16;
+    --panel: #0d131d;
+    --panel-2: #101824;
+    --border: #1a2536;
+    --border-bright: #243348;
+    --ink: #d4dde8;
+    --ink-dim: #5a6b7e;
+    --ink-faint: #3a4757;
+    --green: #45e08f;
+    --green-glow: rgba(69, 224, 143, 0.14);
+    --amber: #ffbc5c;
+    --amber-glow: rgba(255, 188, 92, 0.12);
+    --red: #ff5f70;
+    --red-glow: rgba(255, 95, 112, 0.14);
+    --cyan: #5cc8ff;
+    --cyan-glow: rgba(92, 200, 255, 0.12);
+    --violet: #c08bf5;
+    --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+    --display: 'Space Grotesk', var(--mono);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scrollbar-color: var(--border-bright) var(--bg); }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 22px 26px 40px;
+    min-height: 100vh;
+    background-image:
+      radial-gradient(900px circle at 12% -5%, rgba(92,200,255,0.06), transparent 45%),
+      radial-gradient(800px circle at 95% 105%, rgba(192,139,245,0.06), transparent 45%),
+      linear-gradient(var(--bg), var(--bg-2));
+    background-attachment: fixed;
+  }
+
+  /* ---------- header ---------- */
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 16px; margin-bottom: 22px;
+    border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+  .header::after {
+    content: ''; position: absolute; left: 0; bottom: -1px; height: 1px; width: 180px;
+    background: linear-gradient(90deg, var(--violet), transparent);
+  }
+  .brand { display: flex; align-items: baseline; gap: 12px; }
+  .brand h1 { font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.6px; }
+  .brand .tag {
+    font-size: 10px; letter-spacing: 2px; text-transform: uppercase;
+    color: var(--ink-dim); padding: 3px 9px; border: 1px solid var(--border);
+    border-radius: 20px;
+  }
+  .status-line { display: flex; gap: 20px; align-items: center; font-size: 12px; color: var(--ink-dim); }
+  .live { display: flex; align-items: center; gap: 7px; font-weight: 500; }
+  .live #liveText { color: var(--green); }
+  .live.down #liveText { color: var(--red); }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 0 var(--green-glow), 0 0 10px var(--green);
+    animation: ring 1.8s ease-out infinite;
+  }
+  .dot.stale { background: var(--red); box-shadow: 0 0 10px var(--red); animation: none; }
+  @keyframes ring {
+    0%   { box-shadow: 0 0 0 0 rgba(69,224,143,0.5), 0 0 10px var(--green); }
+    70%  { box-shadow: 0 0 0 7px rgba(69,224,143,0), 0 0 10px var(--green); }
+    100% { box-shadow: 0 0 0 0 rgba(69,224,143,0), 0 0 10px var(--green); }
+  }
+
+  /* ---------- layout ---------- */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .panel {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px;
+    position: relative; overflow: hidden;
+  }
+  .panel::before {
+    content: ''; position: absolute; top: 0; left: 18px; right: 18px; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--border-bright), transparent);
+  }
+  .panel.wide { grid-column: 1 / -1; }
+  .panel-title {
+    font-size: 10.5px; text-transform: uppercase; letter-spacing: 2px;
+    color: var(--ink-dim); margin-bottom: 16px; display: flex; align-items: center; gap: 9px;
+    font-weight: 500;
+  }
+  .panel-title::before { content: ''; width: 3px; height: 13px; background: var(--violet); border-radius: 2px; box-shadow: 0 0 8px var(--violet); }
+  .panel-title .hint { margin-left: auto; color: var(--ink-faint); letter-spacing: 0.5px; text-transform: none; font-size: 10px; }
+
+  /* ---------- injector ---------- */
+  .form-row { display: flex; gap: 11px; margin-bottom: 12px; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 90px; }
+  .field label { font-size: 9.5px; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 1.5px; }
+  .field input {
+    background: var(--bg); border: 1px solid var(--border); color: var(--ink);
+    font-family: var(--mono); font-size: 13px; padding: 9px 11px; border-radius: 6px; outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .field input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--cyan-glow); }
+  .btn-row { display: flex; gap: 11px; margin-top: 4px; }
+  button {
+    font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 10px 17px;
+    border-radius: 6px; border: 1px solid transparent; cursor: pointer;
+    transition: transform 0.08s, background 0.15s, color 0.15s, box-shadow 0.15s;
+    letter-spacing: 0.3px;
+  }
+  button:active { transform: translateY(1px); }
+  .btn-send { background: var(--green-glow); border-color: var(--green); color: var(--green); }
+  .btn-send:hover { background: var(--green); color: var(--bg); box-shadow: 0 4px 16px var(--green-glow); }
+  .btn-dup { background: var(--amber-glow); border-color: var(--amber); color: var(--amber); }
+  .btn-dup:hover { background: var(--amber); color: var(--bg); box-shadow: 0 4px 16px var(--amber-glow); }
+  .resp {
+    margin-top: 14px; font-size: 12px; padding: 12px; border-radius: 6px;
+    background: var(--bg); border: 1px solid var(--border); white-space: pre-wrap;
+    min-height: 44px; color: var(--ink-dim); transition: border-color 0.2s;
+  }
+  .resp.ok { border-color: var(--green); color: var(--green); }
+  .resp.dup { border-color: var(--amber); color: var(--amber); }
+  .resp.err { border-color: var(--red); color: var(--red); }
+
+  /* ---------- counters ---------- */
+  .counters { display: flex; gap: 13px; }
+  .counter {
+    flex: 1; text-align: center; padding: 16px 8px 14px; background: var(--bg);
+    border-radius: 9px; border: 1px solid var(--border); position: relative; overflow: hidden;
+    transition: border-color 0.3s, box-shadow 0.3s;
+  }
+  .counter .num { font-family: var(--display); font-size: 38px; font-weight: 700; line-height: 1; transition: color 0.3s; letter-spacing: -1px; }
+  .counter .lbl { font-size: 9.5px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--ink-dim); margin-top: 8px; }
+  .counter.pending .num { color: var(--amber); }
+  .counter.pending.zero .num { color: var(--ink-faint); }
+  .counter.pending.active { border-color: var(--red); box-shadow: 0 0 24px var(--red-glow) inset; }
+  .counter.pending.active .num { color: var(--red); text-shadow: 0 0 18px var(--red); animation: throb 1s ease-in-out infinite; }
+  @keyframes throb { 0%,100%{opacity:1} 50%{opacity:0.55} }
+  .counter.published .num { color: var(--green); }
+  .counter.total .num { color: var(--cyan); }
+  .bump { animation: bump 0.4s ease; }
+  @keyframes bump { 0%{transform:scale(1)} 35%{transform:scale(1.18)} 100%{transform:scale(1)} }
+
+  .spark { margin-top: 14px; }
+  .spark-label { font-size: 10px; color: var(--ink-dim); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .spark svg { width: 100%; height: 34px; display: block; }
+
+  /* ---------- table ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--ink-dim); font-weight: 500; text-transform: uppercase; font-size: 9.5px; letter-spacing: 1.5px; padding: 7px 9px; border-bottom: 1px solid var(--border); }
+  td { padding: 8px 9px; border-bottom: 1px solid rgba(26,37,54,0.5); }
+  tbody tr { transition: background 0.15s; }
+  tbody tr:hover { background: rgba(92,200,255,0.03); }
+  tr:last-child td { border-bottom: none; }
+  .row-new { animation: rowin 0.6s ease; }
+  @keyframes rowin { 0%{background:var(--violet);opacity:0.25} 100%{background:transparent} }
+  .badge { padding: 2px 9px; border-radius: 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.3px; }
+  .badge.pub { background: var(--green-glow); color: var(--green); }
+  .badge.pend { background: var(--amber-glow); color: var(--amber); }
+  .badge.att { background: var(--red-glow); color: var(--red); }
+  .mono-dim { color: var(--ink-dim); }
+
+  /* ---------- inventory + metrics ---------- */
+  .stock-bar { display: flex; align-items: center; gap: 11px; margin-bottom: 10px; }
+  .stock-bar .name { width: 64px; color: var(--cyan); font-size: 12px; }
+  .stock-bar .track { flex: 1; height: 20px; background: var(--bg); border-radius: 5px; overflow: hidden; border: 1px solid var(--border); position: relative; }
+  .stock-bar .fill { height: 100%; background: linear-gradient(90deg, var(--violet), var(--cyan)); transition: width 0.5s cubic-bezier(.4,0,.2,1); box-shadow: 0 0 12px var(--cyan-glow); }
+  .stock-bar .val { width: 42px; text-align: right; font-weight: 600; }
+  .metric-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid rgba(26,37,54,0.5); }
+  .metric-row:last-child { border-bottom: none; }
+  .metric-row .k { color: var(--ink-dim); }
+  .metric-row .v { font-family: var(--display); font-weight: 700; font-size: 18px; }
+  .v.accepted { color: var(--green); }
+  .v.duplicate { color: var(--amber); }
+  .v.invalid { color: var(--red); }
+  .v.reserved { color: var(--green); }
+  .v.rejected { color: var(--red); }
+  .err-text { color: var(--red); font-size: 11px; }
+  .footer { margin-top: 22px; text-align: center; color: var(--ink-faint); font-size: 10.5px; letter-spacing: 0.5px; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <h1>order-events</h1>
+      <span class="tag">ops monitor</span>
+    </div>
+    <div class="status-line">
+      <span class="live" id="liveWrap"><span class="dot" id="liveDot"></span><span id="liveText">live</span></span>
+      <span id="lastUpdate">&mdash;</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- INJECTOR -->
+    <div class="panel">
+      <div class="panel-title">order injector <span class="hint">POST /orders</span></div>
+      <div class="form-row">
+        <div class="field"><label>orderId</label><input id="orderId" value="ord-001"></div>
+        <div class="field"><label>itemId</label><input id="itemId" value="item-1"></div>
+        <div class="field" style="max-width:84px"><label>qty</label><input id="quantity" type="number" value="1"></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn-send" onclick="sendOrder(false)">&#9654;&nbsp; SEND</button>
+        <button class="btn-dup" onclick="sendOrder(true)">&#8635;&nbsp; SEND SAME &mdash; dup test</button>
+      </div>
+      <div class="resp" id="resp">ready &mdash; send an order to see it flow through the outbox</div>
+    </div>
+
+    <!-- OUTBOX STATE -->
+    <div class="panel">
+      <div class="panel-title">outbox state <span class="hint">durable buffer to Kafka</span></div>
+      <div class="counters">
+        <div class="counter pending zero" id="cPending"><div class="num">0</div><div class="lbl">pending</div></div>
+        <div class="counter published" id="cPublished"><div class="num">0</div><div class="lbl">published</div></div>
+        <div class="counter total" id="cTotal"><div class="num">0</div><div class="lbl">total</div></div>
+      </div>
+      <div class="spark">
+        <div class="spark-label"><span>pending over time</span><span>max attempts: <span id="maxAttempts" style="color:var(--ink)">0</span></span></div>
+        <svg id="sparkSvg" viewBox="0 0 300 34" preserveAspectRatio="none"><polyline id="sparkLine" fill="none" stroke="var(--amber)" stroke-width="1.5" points=""/></svg>
+      </div>
+    </div>
+
+    <!-- RECENT -->
+    <div class="panel wide">
+      <div class="panel-title">outbox &middot; recent <span class="hint">newest first</span></div>
+      <table>
+        <thead><tr><th>orderId</th><th>eventId</th><th>attempts</th><th>status</th><th>created</th><th>last error</th></tr></thead>
+        <tbody id="recentBody"><tr><td colspan="6" class="mono-dim">loading&hellip;</td></tr></tbody>
+      </table>
+    </div>
+
+    <!-- ORDER API METRICS -->
+    <div class="panel">
+      <div class="panel-title">order-api &middot; metrics <span class="hint">/metrics</span></div>
+      <div id="orderMetrics"><div class="mono-dim">loading&hellip;</div></div>
+    </div>
+
+    <!-- INVENTORY -->
+    <div class="panel">
+      <div class="panel-title">inventory &middot; stock &amp; outcomes <span class="hint">:18001/metrics</span></div>
+      <div id="invStock"><div class="mono-dim">loading&hellip;</div></div>
+      <div id="invOutcomes" style="margin-top:14px"></div>
+    </div>
+  </div>
+
+  <div class="footer">order-events &mdash; transactional outbox · idempotent intake · at-least-once delivery</div>
+
+<script>
+  const ORDER_API = 'http://localhost:18000';
+  const INVENTORY = 'http://localhost:18001';
+
+  const sparkData = [];
+  const prev = { pending: null, published: null, total: null };
+  let lastTopOrderId = null;
+
+  async function sendOrder(duplicate) {
+    const orderId = document.getElementById('orderId').value.trim();
+    const itemId = document.getElementById('itemId').value.trim();
+    const quantity = parseInt(document.getElementById('quantity').value, 10);
+    const resp = document.getElementById('resp');
+
+    // Fresh SEND generates a new orderId so each click is a new order.
+    // SEND SAME keeps the current orderId to exercise the idempotency path.
+    let oid = orderId;
+    if (!duplicate) {
+      oid = orderId.replace(/-\d+$/, '') + '-' + Math.floor(Math.random() * 9000 + 1000);
+      document.getElementById('orderId').value = oid;
+    }
+
+    try {
+      const r = await fetch(ORDER_API + '/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: oid, itemId, quantity })
+      });
+      const body = await r.json();
+      if (r.status === 202) {
+        resp.className = 'resp ok';
+        resp.textContent = '202 ACCEPTED\n' + JSON.stringify(body, null, 2);
+      } else if (r.status === 200 && body.duplicate) {
+        resp.className = 'resp dup';
+        resp.textContent = '200 DUPLICATE — idempotency held, no new event\n' + JSON.stringify(body, null, 2);
+      } else {
+        resp.className = 'resp err';
+        resp.textContent = r.status + '\n' + JSON.stringify(body, null, 2);
+      }
+    } catch (e) {
+      resp.className = 'resp err';
+      resp.textContent = 'ERROR: ' + e.message;
+    }
+    refresh();
+  }
+
+  function parseMetrics(text) {
+    const out = {};
+    for (const line of text.split('\n')) {
+      if (line.startsWith('#') || !line.trim()) continue;
+      const m = line.match(/^([a-z_]+)(\{([^}]*)\})?\s+([0-9.e+-]+)/i);
+      if (!m) continue;
+      const name = m[1], labels = m[3], val = m[4];
+      out[labels ? name + '{' + labels + '}' : name] = parseFloat(val);
+    }
+    return out;
+  }
+  function metricVal(metrics, name, label) {
+    for (const k in metrics) {
+      if (k.startsWith(name) && (!label || k.includes(label))) return metrics[k];
+    }
+    return null;
+  }
+
+  function setCounter(id, val) {
+    const el = document.querySelector('#' + id + ' .num');
+    const key = id.replace('c', '').toLowerCase();
+    if (el.textContent != val) {
+      el.textContent = val;
+      if (prev[key] !== null) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+    }
+    prev[key] = val;
+  }
+
+  function drawSpark() {
+    if (sparkData.length < 2) return;
+    const max = Math.max(1, ...sparkData);
+    const n = sparkData.length;
+    const pts = sparkData.map(function (v, i) {
+      const x = (i / (n - 1)) * 300;
+      const y = 32 - (v / max) * 30;
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    }).join(' ');
+    const line = document.getElementById('sparkLine');
+    line.setAttribute('points', pts);
+    line.setAttribute('stroke', sparkData[sparkData.length - 1] > 0 ? 'var(--red)' : 'var(--amber)');
+  }
+
+  async function refresh() {
+    const now = new Date().toLocaleTimeString();
+    let ok = true;
+
+    try {
+      const r = await fetch(ORDER_API + '/outbox/stats');
+      const s = await r.json();
+      setCounter('cPending', s.pending);
+      setCounter('cPublished', s.published);
+      setCounter('cTotal', s.total);
+      document.getElementById('maxAttempts').textContent = s.max_attempts;
+
+      const pc = document.getElementById('cPending');
+      pc.classList.toggle('zero', s.pending === 0);
+      pc.classList.toggle('active', s.pending > 0);
+
+      sparkData.push(s.pending);
+      if (sparkData.length > 60) sparkData.shift();
+      drawSpark();
+
+      const body = document.getElementById('recentBody');
+      if (!s.recent || s.recent.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" class="mono-dim">empty</td></tr>';
+      } else {
+        const topId = s.recent[0].orderId + s.recent[0].eventId;
+        const isNew = lastTopOrderId !== null && topId !== lastTopOrderId;
+        lastTopOrderId = topId;
+        body.innerHTML = s.recent.map(function (row, i) {
+          const cls = (isNew && i === 0) ? ' class="row-new"' : '';
+          return '<tr' + cls + '>' +
+            '<td>' + row.orderId + '</td>' +
+            '<td class="mono-dim">' + row.eventId + '</td>' +
+            '<td>' + (row.attempts > 0 ? '<span class="badge att">' + row.attempts + '</span>' : '0') + '</td>' +
+            '<td>' + (row.published ? '<span class="badge pub">published</span>' : '<span class="badge pend">pending</span>') + '</td>' +
+            '<td class="mono-dim">' + row.createdAt.substring(11, 19) + '</td>' +
+            '<td class="err-text">' + (row.lastError || '') + '</td>' +
+          '</tr>';
+        }).join('');
+      }
+    } catch (e) { ok = false; }
+
+    try {
+      const r = await fetch(ORDER_API + '/metrics');
+      const m = parseMetrics(await r.text());
+      const acc = metricVal(m, 'order_api_orders_received_total', 'accepted') || 0;
+      const dup = metricVal(m, 'order_api_orders_received_total', 'duplicate') || 0;
+      const inv = metricVal(m, 'order_api_orders_received_total', 'invalid') || 0;
+      document.getElementById('orderMetrics').innerHTML =
+        '<div class="metric-row"><span class="k">accepted</span><span class="v accepted">' + acc + '</span></div>' +
+        '<div class="metric-row"><span class="k">duplicate</span><span class="v duplicate">' + dup + '</span></div>' +
+        '<div class="metric-row"><span class="k">invalid</span><span class="v invalid">' + inv + '</span></div>';
+    } catch (e) { ok = false; }
+
+    try {
+      const r = await fetch(INVENTORY + '/metrics');
+      const m = parseMetrics(await r.text());
+      const stockKeys = Object.keys(m).filter(function (k) { return k.startsWith('inventory_stock_level'); });
+      let maxStock = 1;
+      const stocks = stockKeys.map(function (k) {
+        const mm = k.match(/item="([^"]+)"/) || k.match(/item_id="([^"]+)"/);
+        return { item: mm ? mm[1] : '?', val: m[k] };
+      });
+      stocks.forEach(function (s) { if (s.val > maxStock) maxStock = s.val; });
+      let html = '';
+      stocks.sort(function (a, b) { return a.item.localeCompare(b.item); }).forEach(function (s) {
+        const pct = Math.max(2, (s.val / maxStock) * 100);
+        html += '<div class="stock-bar"><span class="name">' + s.item + '</span>' +
+          '<span class="track"><span class="fill" style="width:' + pct + '%"></span></span>' +
+          '<span class="val">' + s.val + '</span></div>';
+      });
+      document.getElementById('invStock').innerHTML = html || '<div class="mono-dim">no stock metrics exposed</div>';
+
+      const res = metricVal(m, 'inventory_messages_processed_total', 'reserved') || 0;
+      const rej = metricVal(m, 'inventory_messages_processed_total', 'rejected') || 0;
+      document.getElementById('invOutcomes').innerHTML =
+        '<div class="metric-row"><span class="k">reserved</span><span class="v reserved">' + res + '</span></div>' +
+        '<div class="metric-row"><span class="k">rejected</span><span class="v rejected">' + rej + '</span></div>';
+    } catch (e) {
+      document.getElementById('invStock').innerHTML = '<div class="mono-dim">inventory unreachable (CORS or service down)</div>';
+    }
+
+    document.getElementById('lastUpdate').textContent = 'updated ' + now;
+    const dot = document.getElementById('liveDot');
+    const wrap = document.getElementById('liveWrap');
+    dot.classList.toggle('stale', !ok);
+    wrap.classList.toggle('down', !ok);
+    document.getElementById('liveText').textContent = ok ? 'live' : 'API unreachable';
+  }
+
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>
